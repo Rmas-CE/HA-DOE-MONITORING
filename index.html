@@ -359,13 +359,21 @@ async function submitDep(ts,s,lines,files,date,note,st,b){
 /* ---------- TS deployment form (phone) ---------- */
 const FORM_URL=location.origin+location.pathname+'#form';
 let fStore='',fFiles=[],fBuilt='',fDone=null,fMore=false,fDraw=null;
+const REG_ORDER=['NGMA','SGMA','NORTH LUZON','CENTRAL LUZON','SOUTH LUZON','WESTERN VISAYAS','CENTRAL VISAYAS','NORTH MINDANAO','SOUTH MINDANAO'];
+const tsReg=t=>t.area||(WH[t.wh]||{}).group||'';
+let fReg=ls.get('reg','');
+function regions(){const s=new Set(TSL.map(tsReg).filter(Boolean));return [...REG_ORDER.filter(r=>s.has(r)),...[...s].filter(r=>!REG_ORDER.includes(r)).sort()]}
+// a store's region = its TS's region; stores without TS use their own area, else their warehouse's region
+function storeReg(x,tr){if(x[6]&&tr[x[6]])return tr[x[6]];if(REG_ORDER.includes(x[3]))return x[3];return (WH[x[4]]||{}).group||''}
 function vForm(){
-  const ok=TSL.some(t=>t.id===curTs);
-  const key=[ok?curTs:'',cat,fStore,fMore,fDone?1:0].join('|');
+  const cur=TSL.find(t=>t.id===curTs);
+  if(!fReg&&cur)fReg=tsReg(cur);
+  const ok=!!cur&&tsReg(cur)===fReg;
+  const key=[fReg,ok?curTs:'',cat,fStore,fMore,fDone?1:0].join('|');
   if(fBuilt!==key){fBuilt=key;buildForm(ok)}
   paintForm(ok);
 }
-function tsOptions(){return `<option value="">Select your name…</option>`+D.wh.map(w=>{const l=TSL.filter(t=>t.wh===w.id);return l.length?`<optgroup label="${esc(w.area)}">${l.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</optgroup>`:''}).join('')}
+function tsOptions(){const l=TSL.filter(t=>tsReg(t)===fReg).sort((a,b)=>a.name.localeCompare(b.name));return `<option value="">${fReg?'Select your name…':'Select the region first'}</option>`+l.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}
 function buildForm(ok){
   const el=$('#v-form'),ts=TSL.find(t=>t.id===curTs),s=fStore?storeOf(fStore):null;
   let h=`<div class="fbar"><b>DOE deployment form</b><a href="#overview">Open monitoring</a></div><div class="fwrap">`;
@@ -374,12 +382,13 @@ function buildForm(ok){
       <button class="btn big" id="fAgain">Deploy to another store</button></div><h3 style="margin-top:28px">My recent deployments</h3><div id="fLog" class="log"></div></div>`;
     $('#fAgain').onclick=()=>{fDone=null;render()};return;
   }
-  h+=`<div class="step"><label for="fTs">Your name (TS)</label><select id="fTs">${tsOptions()}</select></div>`;
+  h+=`<div class="step"><label for="fReg">Region</label><select id="fReg"><option value="">Select your region…</option>${regions().map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('')}</select></div>
+  <div class="step"><label for="fTs">Your name (TS)</label><select id="fTs"${fReg?'':' disabled'}>${tsOptions()}</select></div>`;
   if(ok){
     h+=`<p class="note" id="fOn"></p>
     <div class="step"><label>Category</label><div class="seg fseg" role="group" aria-label="Category"><button type="button" id="fREF" aria-pressed="${cat==='REF'}">REF</button><button type="button" id="fWM" aria-pressed="${cat==='WM'}">WM</button></div></div>
     <div class="step"><label for="fQ">Store</label>${s?`<div class="sel"><span><b>${esc(s.name)}</b><br><small>${esc(s.code)} · ${esc(s.dealer)}</small></span><button type="button" class="lnk" id="fClr">Change</button></div>`:
-      `<input id="fQ" placeholder="Search your stores" autocomplete="off"><label style="margin-top:6px"><input type="checkbox" id="fAll" style="width:auto;min-height:0"> Show all stores, not only mine</label><div class="picks" id="fP"></div>`}</div>`;
+      `<input id="fQ" placeholder="Search stores in ${esc(fReg)}" autocomplete="off"><label style="margin-top:6px"><input type="checkbox" id="fMine" style="width:auto;min-height:0"> Only my stores</label><p class="note" id="fCnt" style="margin:6px 0 0"></p><div class="picks" id="fP"></div>`}</div>`;
     if(s){
       const al=(s.alloc||{})[cat]||{},on=tsOn(curTs);
       let ms=fMore?D.models[cat]:D.models[cat].filter(m=>al[m]||(on[m]||0)>0);if(!ms.length)ms=D.models[cat];
@@ -396,15 +405,19 @@ function buildForm(ok){
     h+=`<h3 style="margin-top:28px">My recent deployments</h3><div id="fLog" class="log"></div>`;
   }
   el.innerHTML=h+`</div>`;
+  const rs=$('#fReg');rs.value=fReg;rs.onchange=e=>{fReg=e.target.value;ls.set('reg',fReg);const t=TSL.find(x=>x.id===curTs);if(!t||tsReg(t)!==fReg){curTs='';ls.set('ts','')}fStore='';fFiles=[];fMore=false;render()};
   const sel=$('#fTs');sel.value=ok?curTs:'';sel.onchange=e=>{curTs=e.target.value;ls.set('ts',curTs);fStore='';fFiles=[];fMore=false;render()};
   if(!ok)return;
   $('#fREF').onclick=()=>setCat('REF');$('#fWM').onclick=()=>setCat('WM');
   if(!s){
-    fDraw=()=>{const q=$('#fQ').value.trim().toLowerCase(),all=$('#fAll').checked;
-      const list=D.stores.filter(x=>(all||x[6]===curTs)&&(!q||x[1].toLowerCase().includes(q)||x[0].toLowerCase().includes(q)||x[2].toLowerCase().includes(q))).slice(0,50);
+    fDraw=()=>{const q=$('#fQ').value.trim().toLowerCase(),mine=$('#fMine').checked;const tr=Object.fromEntries(TSL.map(t=>[t.id,tsReg(t)]));
+      const hit=D.stores.filter(x=>storeReg(x,tr)===fReg&&(!mine||x[6]===curTs)&&(!q||x[1].toLowerCase().includes(q)||x[0].toLowerCase().includes(q)||x[2].toLowerCase().includes(q)))
+        .sort((a,b)=>(b[6]===curTs)-(a[6]===curTs)||a[1].localeCompare(b[1]));
+      const list=hit.slice(0,60);
+      $('#fCnt').textContent=`Showing ${list.length} of ${hit.length} store${hit.length===1?'':'s'} in ${fReg}${mine?' (mine only)':''}. Your stores are listed first.`;
       const lab={none:'<span class="chip none">Not yet</span>',part:'<span class="chip rel">Partial</span>',done:'<span class="chip dep">Complete</span>'};
-      $('#fP').innerHTML=list.length?list.map(x=>{const st=storeStat(x);return `<button type="button" data-st="${esc(x[0])}"><b>${esc(x[1])}</b> ${x[5][cat]?lab[st.st]:''}<br><small>${esc(x[0])} · ${x[5][cat]?st.got+' of '+st.ms+' '+cat+' models done':'no '+cat+' allocation'}${x[6]&&x[6]!==curTs?' · TS '+esc(tsName(x[6])):''}</small></button>`}).join(''):'<p class="note" style="padding:10px">No store found.</p>'};
-    $('#fQ').oninput=fDraw;$('#fAll').onchange=fDraw;$('#fP').onclick=e=>{const b=e.target.closest('[data-st]');if(b){fStore=b.dataset.st;fMore=false;render();scrollTo({top:0})}};
+      $('#fP').innerHTML=list.length?list.map(x=>{const st=storeStat(x);return `<button type="button" data-st="${esc(x[0])}"><b>${esc(x[1])}</b> ${x[5][cat]?lab[st.st]:''}<br><small>${esc(x[0])} · ${x[5][cat]?st.got+' of '+st.ms+' '+cat+' models done':'no '+cat+' allocation'}${x[6]===curTs?' · <b>my store</b>':x[6]?' · TS '+esc(tsName(x[6])):''}</small></button>`}).join(''):'<p class="note" style="padding:10px">No store found.</p>'};
+    $('#fQ').oninput=fDraw;$('#fMine').onchange=fDraw;$('#fP').onclick=e=>{const b=e.target.closest('[data-st]');if(b){fStore=b.dataset.st;fMore=false;render();scrollTo({top:0})}};
   }else{
     fDraw=null;
     $('#fClr').onclick=()=>{fStore='';fFiles=[];render()};
