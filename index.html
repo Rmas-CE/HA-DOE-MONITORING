@@ -181,7 +181,14 @@ function calc(){
   for(const t of L){add(`wl|${t.wh}|${t.cat}`,t.lines);add(`tl|${t.ts}|${t.cat}`,t.lines)}
   for(const t of P){add(`td|${t.ts}|${t.cat}`,t.lines);add(`wd|${t.wh}|${t.cat}`,t.lines);add(`sd|${t.store}|${t.cat}`,t.lines)}
   C=M;
+  // deployments above the TS on-hand at the time they were saved (releases and deployments in saved order)
+  // same saved time → order of the rows in the Sheet (_n)
+  OVER={};const on={},ev=[...L.map(t=>[t,1]),...P.map(t=>[t,-1])].sort((a,b)=>(a[0].at||a[0].date||'').localeCompare(b[0].at||b[0].date||'')||(a[0]._n||0)-(b[0]._n||0));
+  for(const [t,sg] of ev){const k=t.ts+'|'+t.cat,o=on[k]||(on[k]={});let x=null;
+    for(const m in t.lines){const q=+t.lines[m]||0,h=o[m]||0;if(sg<0&&q>Math.max(0,h))(x||(x={}))[m]=q-Math.max(0,h);o[m]=h+sg*q}
+    if(x)OVER[t.id]=x}
 }
+let OVER={};
 const g=k=>C[k]||{};
 const tsName=id=>(TSL.find(t=>t.id===id)||{}).name||([...P,...L].find(t=>t.ts===id&&t.tsName)||{}).tsName||'(removed TS)';
 const whName=id=>(WH[id]||{}).area||'No area';
@@ -225,12 +232,23 @@ function vOverview(){
   const tsRows=TSL.map(ts=>{const rel=tot(g(`tl|${ts.id}|${cat}`)),dep=tot(g(`td|${ts.id}|${cat}`)),need=tot(tsNeed(ts.id));return {ts,rel,dep,need,give:toGive(ts.id),on:rel-dep,st:tsStores(ts.id)}}).filter(x=>x.rel||x.dep||x.st.n).sort((a,b)=>(wi[a.ts.wh]??99)-(wi[b.ts.wh]??99)||b.on-a.on||a.ts.name.localeCompare(b.ts.name));
   $('#v-overview').innerHTML=`<h2>${cat} labels by warehouse</h2><p class="note">Expected = DOE label allocation per area warehouse. WH on-hand = received − released. With TS = released − deployed.</p>
   <div class="scroll"><table><thead><tr><th>Warehouse</th><th class="n">Expected</th><th class="n">Received</th><th class="n">Short</th><th class="n">WH on-hand</th><th class="n">With TS</th><th class="n">Deployed</th><th class="n">Stores done</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${overHTML()}
   <h2 style="margin-top:32px">Latest ${cat} deployments</h2>
   ${(()=>{const l=P.filter(t=>t.cat===cat).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,12);return l.length?`<div class="feed">${l.map(t=>`<div class="card">${t.photos&&t.photos[0]?`<img loading="lazy" referrerpolicy="no-referrer" data-ph="${esc(t.photos[0])}" src="${imgUrl(t.photos[0],400)}" alt="Proof photo">`:'<div class="nop">No photo</div>'}<div class="cb"><b>${esc(t.storeName||t.store)}</b><small>${esc(tsName(t.ts))} · ${esc(t.date)}</small><small>${fmt(tot(t.lines))} labels${t.photos&&t.photos.length>1?' · '+t.photos.length+' photos':''}</small></div></div>`).join('')}</div>`:`<p class="note">No ${cat} deployments yet.</p>`})()}
   <h2 style="margin-top:32px">Trade supervisors — ${cat} labels on hand and stores done</h2>
   <p class="note">${D.survey?`Survey need = labels their stores need based on the DOE survey (as of ${esc(D.survey.asOf)}). Still to give = survey need not yet released to the TS.`:'TS and their stores come from the ALL STORE list.'} On-hand = received from warehouse − deployed.</p>
   ${tsRows.length?`<table class="stack"><thead><tr><th>TS</th><th>Warehouse</th><th class="n">Stores done</th><th class="n">Survey need</th><th class="n">Received</th><th class="n">Still to give</th><th class="n">Deployed</th><th class="n">On-hand</th></tr></thead><tbody>${tsRows.map(x=>`<tr><td><b>${esc(x.ts.name)}</b></td><td>${esc(whName(x.ts.wh))}</td><td class="n">${fmt(x.st.done)} / ${fmt(x.st.n)}</td><td class="n">${fmt(x.need)}</td><td class="n">${fmt(x.rel)}</td><td class="n ${x.give?'neg':'pos'}">${x.give?fmt(x.give):'OK'}</td><td class="n">${fmt(x.dep)}</td><td class="n ${x.on<0?'neg':''}">${fmt(x.on)}</td></tr>`).join('')}</tbody></table>`:`<p class="note">No trade supervisors.</p>`}`;
 }
+
+function overHTML(){
+  const l=P.filter(t=>t.cat===cat&&OVER[t.id]).sort((a,b)=>(b.at||b.date||'').localeCompare(a.at||a.date||''));
+  const n=l.reduce((a,t)=>a+tot(OVER[t.id]),0),st=new Set(l.map(t=>t.store)).size,ts=new Set(l.map(t=>t.ts)).size;
+  return `<h2 style="margin-top:32px">${cat} deployed more than TS on-hand${l.length?` <span class="chip none">${fmt(l.length)}</span>`:''}</h2>
+  <p class="note">Deployments where the TS installed more labels than they had on hand at that time (received from warehouse − already deployed). The form accepts them; check where the extra labels came from.</p>
+  ${l.length?`<div class="kpis"><div><b>${fmt(st)}</b><span>Stores</span></div><div><b>${fmt(ts)}</b><span>TS</span></div><div><b>${fmt(n)}</b><span>Labels over on-hand</span></div></div>
+  <div class="scroll"><table class="stack" id="ovT"><thead><tr><th>Date</th><th>Store</th><th>TS</th><th>Models over on-hand</th><th class="n">Deployed</th><th class="n">Over</th></tr></thead><tbody>${l.map(t=>`<tr data-sc="${esc(t.store)}" style="cursor:pointer"><td>${esc(t.date||'')}</td><td><b>${esc(t.storeName||t.store)}</b><br><small style="color:var(--mut)">${esc(t.store)}</small></td><td>${esc(tsName(t.ts))}<br><small style="color:var(--mut)">${esc(whName(t.wh))}</small></td><td>${Object.entries(OVER[t.id]).map(([m,q])=>`<code>${esc(m)}</code> +${fmt(q)}`).join('<br>')}</td><td class="n">${fmt(tot(t.lines))}</td><td class="n neg">+${fmt(tot(OVER[t.id]))}</td></tr>`).join('')}</tbody></table></div>`:`<p class="note pos">None — every ${cat} deployment was within the TS on-hand.</p>`}`;
+}
+document.addEventListener('click',e=>{const r=e.target.closest('#ovT [data-sc]');if(r)storeDlg(r.dataset.sc)});
 
 /* ---------- line inputs ---------- */
 function linesHTML(id,models,hl={}){
@@ -242,7 +260,7 @@ function setHints(id,fn){for(const h of document.querySelectorAll(`#${id} [data-
 const writeOK=()=>{if(!API){toast('Not connected to the Google Sheet yet (config.js).');return false}return true};
 async function save(col,data){
   const t={...data,type:col,cat,tsName:data.ts?tsName(data.ts):'',by:data.by||(data.ts&&col==='dep'?tsName(data.ts):ls.get('by',''))};
-  try{const j=await api.post({action:'add',tx:t});({rcv:R,rel:L,dep:P})[col].push({...t,id:j.id,at:j.at||new Date().toISOString(),_k:col});changed();afterWrite(j);return true}catch(e){toast('Could not save: '+(e.message||e));return false}
+  try{const j=await api.post({action:'add',tx:t});({rcv:R,rel:L,dep:P})[col].push({...t,id:j.id,at:j.at||new Date().toISOString(),_k:col,_n:R.length+L.length+P.length});changed();afterWrite(j);return true}catch(e){toast('Could not save: '+(e.message||e));return false}
 }
 
 /* ---------- warehouse ---------- */
@@ -362,8 +380,7 @@ async function shrink(f){
 async function submitDep(ts,s,lines,files,date,note,st,b){
   if(!writeOK())return false;
   if(!tot(lines)){toast('Enter at least one quantity.');return false}
-  const on=tsOn(ts.id),over=Object.keys(lines).filter(m=>lines[m]>(on[m]||0));
-  if(over.length){toast('More than your on-hand: '+over.join(', '));return false}
+  // over TS on-hand is allowed; it is flagged on the dashboard
   if(!files.length){toast('Take at least one photo as proof.');return false}
   b.disabled=true;const photos=[];
   try{let done=0;st.textContent=`Uploading ${files.length} photo${files.length>1?'s':''}…`;
@@ -398,7 +415,7 @@ function buildForm(ok){
   const el=$('#v-form'),ts=TSL.find(t=>t.id===curTs),s=fStore?storeOf(fStore):null;
   let h=`<div class="fbar"><b>DOE deployment form</b><a href="#overview">Open monitoring</a></div><div class="fwrap">`;
   if(fDone){
-    el.innerHTML=h+`<div class="done"><h2>Deployment saved</h2><p><b>${fmt(fDone.n)}</b> ${esc(fDone.cat)} labels at <b>${esc(fDone.store)}</b>, with ${fDone.ph} photo${fDone.ph>1?'s':''}. Your on-hand was updated.</p>
+    el.innerHTML=h+`<div class="done"><h2>Deployment saved</h2><p><b>${fmt(fDone.n)}</b> ${esc(fDone.cat)} labels at <b>${esc(fDone.store)}</b>, with ${fDone.ph} photo${fDone.ph>1?'s':''}. Your on-hand was updated.</p>${fDone.over?`<p class="note neg"><b>${fmt(fDone.over)}</b> of these labels were more than your on-hand. The deployment is saved and is listed for the admin to check.</p>`:''}
       <button class="btn big" id="fAgain">Deploy to another store</button></div><h3 style="margin-top:28px">My recent deployments</h3><div id="fLog" class="log"></div></div>`;
     $('#fAgain').onclick=()=>{fDone=null;render()};return;
   }
@@ -449,7 +466,8 @@ function buildForm(ok){
     $('#fCam').onchange=addF;$('#fGal').onchange=addF;
     $('#fPrev').onclick=e=>{const b=e.target.closest('[data-rm]');if(b){fFiles.splice(+b.dataset.rm,1);prev()}};prev();
     $('#fF').onsubmit=async ev=>{ev.preventDefault();const ts=TSL.find(t=>t.id===curTs),lines=readLines('fL');
-      if(await submitDep(ts,s,lines,fFiles,$('#fD').value,$('#fN').value.trim(),$('#fS'),$('#fB'))){fDone={n:tot(lines),cat,store:s.name,ph:fFiles.length};fStore='';fFiles=[];fMore=false;render();scrollTo({top:0})}};
+      const on0=tsOn(ts.id),over=Object.keys(lines).reduce((a,m)=>a+Math.max(0,lines[m]-Math.max(0,on0[m]||0)),0);
+      if(await submitDep(ts,s,lines,fFiles,$('#fD').value,$('#fN').value.trim(),$('#fS'),$('#fB'))){fDone={n:tot(lines),cat,store:s.name,ph:fFiles.length,over};fStore='';fFiles=[];fMore=false;render();scrollTo({top:0})}};
   }
 }
 function paintForm(ok){
@@ -505,7 +523,7 @@ let lgT=ls.get('lgt','all'),lgQ='',lgN=100,lgBuilt=false;
 function entHTML(t){
   const lines=Object.entries(t.lines||{}).map(([m,q])=>`${esc(m)} ×${fmt(q)}`).join(', ');
   const what=t._k==='rcv'?`${esc(whName(t.wh))} warehouse${t.ref?' · DR '+esc(t.ref):''}`:t._k==='rel'?`${esc(whName(t.wh))} → ${esc(tsName(t.ts))}`:`${esc(tsName(t.ts))} → <b>${esc(t.storeName||t.store)}</b>`;
-  return `<div class="ent"><div><span class="chip ${t._k}">${TYPES[t._k]}</span><div class="who">${esc(t.date||'')}</div></div>
+  return `<div class="ent"><div><span class="chip ${t._k}">${TYPES[t._k]}</span>${OVER[t.id]?`<br><span class="chip none" title="More than TS on-hand">+${fmt(tot(OVER[t.id]))} over on-hand</span>`:''}<div class="who">${esc(t.date||'')}</div></div>
   <div><div>${what} · <b>${fmt(tot(t.lines))}</b> ${esc(t.cat)}</div><div class="who">${lines}${t.note?' — '+esc(t.note):''}</div>${thumbs(t.photos)}${(t.by||t._k==='dep')?`<div class="who">by ${esc(t.by||tsName(t.ts))}</div>`:''}</div>
   <div>${API?`<button class="lnk adm" data-del="${esc(t._k)}/${esc(t.id)}">Delete</button>`:''}</div></div>`;
 }
@@ -556,7 +574,7 @@ let lastVer=-1,loading=false,pending=false;
 const COLS=['id','type','cat','date','wh','ts','store','lines','ref','note','photos','by','at','tsName','storeName'];
 function apply(j){
   const raw=j.rows?j.rows.map(r=>{const o={};COLS.forEach((k,i)=>o[k]=r[i]);return o}):j.tx;
-  const tx=raw.map(t=>({...t,_k:t.type,storeName:t.storeName||(t.store&&ST[t.store]?ST[t.store].name:''),photos:t.photos||[],lines:t.lines||{}}));
+  const tx=raw.map((t,i)=>({...t,_k:t.type,_n:t._n??i,storeName:t.storeName||(t.store&&ST[t.store]?ST[t.store].name:''),photos:t.photos||[],lines:t.lines||{}}));
   R=tx.filter(t=>t._k==='rcv');L=tx.filter(t=>t._k==='rel');P=tx.filter(t=>t._k==='dep');
   TSL=[...BASE_TS,...j.ts];loaded.ts=loaded.rcv=loaded.rel=loaded.dep=1;changed();
 }
