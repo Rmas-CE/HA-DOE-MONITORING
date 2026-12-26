@@ -117,9 +117,11 @@ body.fm header,body.fm nav{display:none}body.fm main{padding-top:0}
         <h1>DOE label deployment</h1>
         <p class="sub" id="hsub">Warehouse receiving → release to TS → deployed in stores, with photo proof</p>
       </div>
-      <div class="seg" role="group" aria-label="Category">
-        <button id="cREF" aria-pressed="true">REF</button>
-        <button id="cWM" aria-pressed="false">WM</button>
+      <div class="seg" id="cats" role="group" aria-label="Category">
+        <button data-cat="REF" aria-pressed="true">REF</button>
+        <button data-cat="WM" aria-pressed="false">WM</button>
+        <button data-cat="AV" aria-pressed="false">AV</button>
+        <button data-cat="AC" aria-pressed="false">AC</button>
       </div>
     </div>
     <div class="pipe" id="pipe"></div>
@@ -208,7 +210,13 @@ function tsNeed(id,c=cat){const o={};for(const s of STS[id]||[])for(const [m,q] 
 function giveLines(id){const n=tsNeed(id),r=g(`tl|${id}|${cat}`),o={};for(const m in n){const d=n[m]-(r[m]||0);if(d>0)o[m]=d}return o}
 const toGive=id=>tot(giveLines(id));
 const SVN=()=>D.survey?'survey':'allocation';
-const svChip=s=>s[8]==='P'?' <span class="chip none">Survey pending</span>':s[8]==='N'?' <span class="chip none">Not carried</span>':'';
+const CATS=()=>['REF','WM','AV','AC'].filter(c=>D.models[c]);
+// survey status is kept per survey: position 0 = HA (REF, WM), 1 = AV, 2 = AC
+const svSt=x=>(x||'')[cat==='AV'?1:cat==='AC'?2:0]||'';
+const svAsOf=()=>(D.survey.asOfBy||{})[cat]||D.survey.asOf;
+// true while the category has no warehouse allocation (AV and AC for now)
+const noAl=()=>!D.wh.some(w=>tot((w.exp||{})[cat]));
+const svChip=s=>svSt(s[8])==='P'?' <span class="chip none">Survey pending</span>':svSt(s[8])==='N'?' <span class="chip none">Not carried</span>':'';
 const SWH={},STS={};
 
 /* ---------- header pipeline ---------- */
@@ -217,9 +225,9 @@ function paintPipe(){
   const cv=covOf(D.stores),nd=cv.need;
   const st=D.stores.filter(s=>s[5][cat]).length,sd=D.stores.filter(s=>s[5][cat]&&tot(g(`sd|${s[0]}|${cat}`))>0).length;
   const cell=(v,lab,p,sm)=>`<div><b>${fmt(v)}</b><span>${lab}</span><i><em style="width:${Math.min(100,p)}%"></em></i><small>${sm}</small></div>`;
-  $('#pipe').innerHTML=cell(e,'Expected labels',100,`${D.models[cat].length} ${cat} models · 9 warehouses`)+
-    cell(r,'Received at warehouse',pct(r,e),`${pct(r,e)}% of expected · ${fmt(Math.max(0,e-r))} still due`)+
-    cell(l,'Released to TS',pct(l,e),`WH on-hand ${fmt(r-l)}`)+
+  $('#pipe').innerHTML=cell(e,'Expected labels',e?100:0,`${D.models[cat].length} ${cat} models · ${e?'9 warehouses':'no allocation yet'}`)+
+    cell(r,'Received at warehouse',pct(r,e||nd),e?`${pct(r,e)}% of expected · ${fmt(Math.max(0,e-r))} still due`:`${pct(r,nd)}% of ${SVN()} need`)+
+    cell(l,'Released to TS',pct(l,e||nd),`WH on-hand ${fmt(r-l)}`)+
     cell(d,'Deployed to stores',rate(cv.got,nd),`${rateTxt(cv.got,nd)} of ${SVN()} need ${fmt(nd)} · TS on-hand ${fmt(l-d)} · ${fmt(sd)} of ${fmt(st)} stores`);
 }
 
@@ -227,18 +235,18 @@ function paintPipe(){
 function vOverview(){
   const rows=D.wh.map(w=>{const t=whTotals(w.id);return `<tr><td><b>${esc(w.area)}</b><br><small style="color:var(--mut)">${esc(w.group)} · ${esc(w.contact)}</small></td>
   <td class="n">${fmt(t.exp)}</td><td class="n">${fmt(t.rcv)}<div class="bar"><em style="width:${Math.min(100,pct(t.rcv,t.exp))}%"></em></div></td>
-  <td class="n ${t.rcv<t.exp?'neg':'pos'}">${t.rcv<t.exp?'-'+fmt(t.exp-t.rcv):'Complete'}</td>
+  <td class="n ${t.rcv<t.exp?'neg':t.exp?'pos':''}">${t.rcv<t.exp?'-'+fmt(t.exp-t.rcv):t.exp?'Complete':'–'}</td>
   <td class="n">${fmt(t.whOn)}</td><td class="n">${fmt(t.tsOn)}</td><td class="n">${fmt(t.dep)}</td>
   <td class="n">${fmt(t.done)} / ${fmt(t.stores)}<div class="bar"><em style="width:${pct(t.done,t.stores)}%"></em></div></td></tr>`}).join('');
   const wi=Object.fromEntries(D.wh.map((w,i)=>[w.id,i]));
   const tsRows=TSL.map(ts=>{const rel=tot(g(`tl|${ts.id}|${cat}`)),dep=tot(g(`td|${ts.id}|${cat}`)),need=tot(tsNeed(ts.id));return {ts,rel,dep,need,give:toGive(ts.id),on:rel-dep,st:tsStores(ts.id)}}).filter(x=>x.rel||x.dep||x.st.n).sort((a,b)=>(wi[a.ts.wh]??99)-(wi[b.ts.wh]??99)||b.on-a.on||a.ts.name.localeCompare(b.ts.name));
-  $('#v-overview').innerHTML=`${achHTML()}<h2>${cat} labels by warehouse</h2><p class="note">Expected = DOE label allocation per area warehouse. WH on-hand = received − released. With TS = released − deployed.</p>
+  $('#v-overview').innerHTML=`${achHTML()}<h2>${cat} labels by warehouse</h2><p class="note">${noAl()?`${cat} has no warehouse allocation yet, so Expected is 0. `:'Expected = DOE label allocation per area warehouse. '}WH on-hand = received − released. With TS = released − deployed.</p>
   <div class="scroll"><table><thead><tr><th>Warehouse</th><th class="n">Expected</th><th class="n">Received</th><th class="n">Short</th><th class="n">WH on-hand</th><th class="n">With TS</th><th class="n">Deployed</th><th class="n">Stores done</th></tr></thead><tbody>${rows}</tbody></table></div>
   ${overHTML()}
   <h2 style="margin-top:32px">Latest ${cat} deployments</h2>
   ${(()=>{const l=P.filter(t=>t.cat===cat).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,12);return l.length?`<div class="feed">${l.map(t=>`<div class="card">${t.photos&&t.photos[0]?`<img loading="lazy" referrerpolicy="no-referrer" data-ph="${esc(t.photos[0])}" src="${imgUrl(t.photos[0],400)}" alt="Proof photo">`:'<div class="nop">No photo</div>'}<div class="cb"><b>${esc(t.storeName||t.store)}</b><small>${esc(tsName(t.ts))} · ${esc(t.date)}</small><small>${fmt(tot(t.lines))} labels${t.photos&&t.photos.length>1?' · '+t.photos.length+' photos':''}</small></div></div>`).join('')}</div>`:`<p class="note">No ${cat} deployments yet.</p>`})()}
   <h2 style="margin-top:32px">Trade supervisors — ${cat} labels on hand and stores done</h2>
-  <p class="note">${D.survey?`Survey need = labels their stores need based on the DOE survey (as of ${esc(D.survey.asOf)}). Still to give = survey need not yet released to the TS.`:'TS and their stores come from the ALL STORE list.'} On-hand = received from warehouse − deployed.</p>
+  <p class="note">${D.survey?`Survey need = labels their stores need based on the DOE survey (as of ${esc(svAsOf())}). Still to give = survey need not yet released to the TS.`:'TS and their stores come from the ALL STORE list.'} On-hand = received from warehouse − deployed.</p>
   ${tsRows.length?`<table class="stack"><thead><tr><th>TS</th><th>Warehouse</th><th class="n">Stores done</th><th class="n">Survey need</th><th class="n">Received</th><th class="n">Still to give</th><th class="n">Deployed</th><th class="n">On-hand</th></tr></thead><tbody>${tsRows.map(x=>`<tr><td><b>${esc(x.ts.name)}</b></td><td>${esc(whName(x.ts.wh))}</td><td class="n">${fmt(x.st.done)} / ${fmt(x.st.n)}</td><td class="n">${fmt(x.need)}</td><td class="n">${fmt(x.rel)}</td><td class="n ${x.give?'neg':'pos'}">${x.give?fmt(x.give):'OK'}</td><td class="n">${fmt(x.dep)}</td><td class="n ${x.on<0?'neg':''}">${fmt(x.on)}</td></tr>`).join('')}</tbody></table>`:`<p class="note">No trade supervisors.</p>`}`;
 }
 
@@ -326,8 +334,10 @@ function vAch(){
 /* ---------- line inputs ---------- */
 function linesHTML(id,models,hl={}){
   const ms=[...models].sort((a,b)=>(hl[b]?1:0)-(hl[a]?1:0));
-  return `<div class="lines" id="${id}">${ms.map(m=>`<div class="ln${hl[m]?' hl':''}"><code>${esc(m)}</code><small data-h="${esc(m)}"></small><input type="number" inputmode="numeric" min="0" step="1" data-m="${esc(m)}" aria-label="Qty ${esc(m)}" placeholder="0"></div>`).join('')}</div>`;
+  return `${ms.length>30?`<input type="search" data-lf="${id}" placeholder="Find a model (${fmt(ms.length)})" aria-label="Find a model" autocomplete="off" style="margin-bottom:8px">`:''}<div class="lines" id="${id}">${ms.map(m=>`<div class="ln${hl[m]?' hl':''}"><code>${esc(m)}</code><small data-h="${esc(m)}"></small><input type="number" inputmode="numeric" min="0" step="1" data-m="${esc(m)}" aria-label="Qty ${esc(m)}" placeholder="0"></div>`).join('')}</div>`;
 }
+document.addEventListener('input',e=>{const f=e.target.closest('[data-lf]');if(!f)return;const q=f.value.trim().toLowerCase();for(const d of document.querySelectorAll(`#${f.dataset.lf} .ln`))d.classList.toggle('hide',!!q&&!d.querySelector('input').dataset.m.toLowerCase().includes(q))});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches&&e.target.matches('[data-lf]'))e.preventDefault()});
 function readLines(id){const o={};for(const i of document.querySelectorAll(`#${id} input[data-m]`)){const v=Math.floor(+i.value||0);if(v>0)o[i.dataset.m]=v}return o}
 function setHints(id,fn){for(const h of document.querySelectorAll(`#${id} [data-h]`))h.textContent=fn(h.dataset.h)}
 const writeOK=()=>{if(!API){toast('Not connected to the Google Sheet yet (config.js).');return false}return true};
@@ -349,10 +359,10 @@ function vWarehouse(){
     <div class="grid2"><div><h3>${cat} labels per model</h3><div class="scroll"><table><thead><tr><th>Model</th><th class="n">Expected</th><th class="n">Received</th><th class="n">Short / over</th><th class="n">Released</th><th class="n">On-hand</th></tr></thead><tbody id="whT"></tbody></table></div>
       <h3 style="margin-top:26px">Trade supervisors under this warehouse</h3><div id="whTS"></div></div>
     <div><div class="panel vonly"><h3>Viewer mode</h3><p class="note" style="margin:0">Recording receiving and releases to TS needs the admin password. Use <b>Admin login</b> at the top.</p></div><div class="panel adm"><div class="seg" role="group" aria-label="Form" style="background:var(--chip)"><button id="fRcv" aria-pressed="true" style="color:var(--ink)">Record receiving</button><button id="fRel" aria-pressed="false" style="color:var(--ink)">Release to TS</button></div>
-      <form id="rcvF" style="margin-top:14px"><p class="note">Enter the quantity that arrived per model. The hint shows what is still due.</p>
+      <form id="rcvF" style="margin-top:14px"><p class="note">Enter the quantity that arrived per model. ${noAl()?`${cat} has no allocation yet; the hint shows what the stores under this warehouse need in the ${SVN()}.`:'The hint shows what is still due.'}</p>
         <div class="row"><div style="flex:1 1 140px"><label for="rcvD">Date received</label><input type="date" id="rcvD" value="${today()}" required></div><div style="flex:1 1 160px"><label for="rcvRef">DR / reference no.</label><input id="rcvRef" maxlength="60"></div></div>
         ${linesHTML('rcvL',D.models[cat],w.exp[cat]||{})}
-        <div class="row" style="margin-top:12px"><div style="flex:1 1 100%"><label for="rcvN">Remarks</label><input id="rcvN" maxlength="200"></div><button class="btn" id="rcvB">Save receiving</button><button type="button" class="btn alt" id="rcvFill">Fill with still-due</button></div></form>
+        <div class="row" style="margin-top:12px"><div style="flex:1 1 100%"><label for="rcvN">Remarks</label><input id="rcvN" maxlength="200"></div><button class="btn" id="rcvB">Save receiving</button><button type="button" class="btn alt${noAl()?' hide':''}" id="rcvFill">Fill with still-due</button></div></form>
       <form id="relF" class="hide" style="margin-top:14px"><p class="note">Release labels from warehouse on-hand to a trade supervisor. Their on-hand goes up by the same quantity.</p>
         <div class="row"><div style="flex:1 1 180px"><label for="relTs">Trade supervisor</label><select id="relTs" required></select></div><div style="flex:1 1 140px"><label for="relD">Date released</label><input type="date" id="relD" value="${today()}" required></div></div>
         ${linesHTML('relL',D.models[cat])}
@@ -367,7 +377,10 @@ function vWarehouse(){
       const need=giveLines(ts),on=whOn();let short=0;
       for(const i of document.querySelectorAll('#relL input')){const m=i.dataset.m,n=need[m]||0,v=Math.min(n,Math.max(0,on[m]||0));short+=n-v;i.value=v>0?v:''}
       if(!tot(need))toast(`${tsName(ts)} already received the full ${SVN()} need.`);else if(short)toast(`Warehouse on-hand is short by ${fmt(short)} labels for this TS — filled what is available.`)};
-    $('#relTs').onchange=()=>paintRel();
+    $('#relTs').onchange=()=>{paintRel();
+      // models this TS needs go to the top of the list
+      const L0=$('#relL'),nd=tsNeed($('#relTs').value),ix=m=>(nd[m]?0:1);
+      L0.append(...[...L0.children].sort((a,b)=>{const x=a.querySelector('input').dataset.m,y=b.querySelector('input').dataset.m;return ix(x)-ix(y)||D.models[cat].indexOf(x)-D.models[cat].indexOf(y)}));L0.scrollTop=0};
     $('#rcvF').onsubmit=async ev=>{ev.preventDefault();if(!writeOK())return;const lines=readLines('rcvL');if(!tot(lines))return toast('Enter at least one quantity.');
       const b=$('#rcvB');b.disabled=true;if(await save('rcv',{wh:curWh,lines,date:$('#rcvD').value,ref:$('#rcvRef').value.trim(),note:$('#rcvN').value.trim()})){toast(`Saved: ${fmt(tot(lines))} labels received at ${w.area}`);for(const i of document.querySelectorAll('#rcvL input'))i.value='';$('#rcvRef').value='';$('#rcvN').value=''}b.disabled=false};
     $('#relF').onsubmit=async ev=>{ev.preventDefault();if(!writeOK())return;const ts=$('#relTs').value;if(!ts)return toast('Add or pick a trade supervisor first.');const lines=readLines('relL');if(!tot(lines))return toast('Enter at least one quantity.');
@@ -380,11 +393,13 @@ function vWarehouse(){
   }
   const w=WH[curWh],e=w.exp[cat]||{},r=g(`wr|${curWh}|${cat}`),l=g(`wl|${curWh}|${cat}`),t=whTotals(curWh);
   $('#whK').innerHTML=[[t.exp,'Expected'],[t.rcv,'Received'],[Math.max(0,t.exp-t.rcv),'Still due'],[t.whOn,'WH on-hand'],[t.tsOn,'With TS'],[t.dep,'Deployed']].map(([v,k])=>`<div><b>${fmt(v)}</b><span>${k}</span></div>`).join('');
-  $('#whT').innerHTML=D.models[cat].map(m=>{const ex=e[m]||0,rc=r[m]||0,rl=l[m]||0,d=rc-ex;if(!ex&&!rc&&!rl)return '';return `<tr><td><code>${esc(m)}</code></td><td class="n">${fmt(ex)}</td><td class="n">${fmt(rc)}</td><td class="n ${d<0?'neg':d>0?'':'pos'}">${d===0?'OK':(d>0?'+':'')+fmt(d)}</td><td class="n">${fmt(rl)}</td><td class="n">${fmt(rc-rl)}</td></tr>`}).join('');
+  const na=noAl();
+  $('#whT').innerHTML=D.models[cat].map(m=>{const ex=e[m]||0,rc=r[m]||0,rl=l[m]||0,d=rc-ex;if(!ex&&!rc&&!rl)return '';return `<tr><td><code>${esc(m)}</code></td><td class="n">${fmt(ex)}</td><td class="n">${fmt(rc)}</td><td class="n ${na?'':d<0?'neg':d>0?'':'pos'}">${na?'–':d===0?'OK':(d>0?'+':'')+fmt(d)}</td><td class="n">${fmt(rl)}</td><td class="n">${fmt(rc-rl)}</td></tr>`}).join('')||`<tr><td colspan="6" class="note">No ${cat} labels received yet.</td></tr>`;
   const tss=TSL.filter(x=>x.wh===curWh);
   $('#whTS').innerHTML=tss.length?`<table class="stack"><thead><tr><th>TS</th><th class="n">Stores done</th><th class="n">${D.survey?'Survey need':'Need'}</th><th class="n">Received</th><th class="n">Still to give</th><th class="n">Deployed</th><th class="n">On-hand</th></tr></thead><tbody>${tss.map(x=>{const a=tot(g(`tl|${x.id}|${cat}`)),b=tot(g(`td|${x.id}|${cat}`)),s=tsStores(x.id),gv=toGive(x.id);return `<tr><td>${esc(x.name)}</td><td class="n">${fmt(s.done)} / ${fmt(s.n)}</td><td class="n">${fmt(tot(tsNeed(x.id)))}</td><td class="n">${fmt(a)}</td><td class="n ${gv?'neg':'pos'}">${gv?fmt(gv):'OK'}</td><td class="n">${fmt(b)}</td><td class="n">${fmt(a-b)}</td></tr>`}).join('')}</tbody></table>`:'<p class="note">No TS under this warehouse.</p>';
   const sel=$('#relTs'),cur=sel.value;sel.innerHTML=`<option value="">Select TS…</option>`+tss.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');sel.value=tss.some(x=>x.id===cur)?cur:'';
-  setHints('rcvL',m=>{const d=(e[m]||0)-(r[m]||0);return e[m]?(d>0?`due ${fmt(d)}`:'complete'):''});
+  const wn={};if(na)for(const x of tss)for(const [m,q] of Object.entries(tsNeed(x.id)))wn[m]=(wn[m]||0)+q;
+  setHints('rcvL',m=>{const d=(e[m]||0)-(r[m]||0);if(na)return wn[m]?`${SVN()} ${fmt(wn[m])}, got ${fmt(r[m]||0)}`:'';return e[m]?(d>0?`due ${fmt(d)}`:'complete'):''});
   paintRel();
 }
 function paintRel(){
@@ -408,7 +423,7 @@ function vTs(){
     <div class="row"><div style="flex:1 1 260px"><label for="tsSel">Trade supervisor</label><select id="tsSel"></select></div></div>
     <p class="note">Warehouse: ${esc(whName(ts.wh))}${ts.area?' · '+esc(ts.area):''} · ${fmt(D.stores.filter(x=>x[6]===ts.id).length)} stores assigned. On-hand goes down automatically each time a deployment is saved.</p>
     <div class="kpis" id="tsK"></div>
-    <div class="grid2"><div class="panel vonly"><h3>Viewer mode</h3><p class="note" style="margin:0">TS record deployments in the <a href="#form">TS form</a><button class="lnk" id="adm" style="flex:none;margin-inline-start:auto;padding:0 12px">Admin login</button>. Deploying from this page needs the admin password.</p></div><div class="panel adm"><h3>Deploy ${cat} labels to a store</h3>
+    <div class="grid2"><div class="panel vonly"><h3>Viewer mode</h3><p class="note" style="margin:0">TS record deployments in the <a href="#form">TS form</a>. Deploying from this page needs the admin password.</p></div><div class="panel adm"><h3>Deploy ${cat} labels to a store</h3>
       <form id="depF">
         <label for="stQ">Store</label>
         ${s?`<div class="sel"><span><b>${esc(s.name)}</b><br><small>${esc(s.code)} · ${esc(s.dealer)}</small></span><button type="button" class="lnk" id="stClr">Change</button></div>`:
@@ -496,7 +511,7 @@ function buildForm(ok){
   <div class="step"><label for="fTs">Your name (TS)</label><select id="fTs"${fReg?'':' disabled'}>${tsOptions()}</select></div>`;
   if(ok){
     h+=`<p class="note" id="fOn"></p>
-    <div class="step"><label>Category</label><div class="seg fseg" role="group" aria-label="Category"><button type="button" id="fREF" aria-pressed="${cat==='REF'}">REF</button><button type="button" id="fWM" aria-pressed="${cat==='WM'}">WM</button></div></div>
+    <div class="step"><label>Category</label><div class="seg fseg" role="group" aria-label="Category">${CATS().map(c=>`<button type="button" data-fcat="${c}" aria-pressed="${cat===c}">${c}</button>`).join('')}</div></div>
     <div class="step"><label for="fQ">Store</label>${s?`<div class="sel"><span><b>${esc(s.name)}</b><br><small>${esc(s.code)} · ${esc(s.dealer)}</small></span><button type="button" class="lnk" id="fClr">Change</button></div>`:
       `<input id="fQ" placeholder="Search stores in ${esc(fReg)}" autocomplete="off"><label style="margin-top:6px"><input type="checkbox" id="fMine" style="width:auto;min-height:0"> Only my stores</label><p class="note" id="fCnt" style="margin:6px 0 0"></p><div class="picks" id="fP"></div>`}</div>`;
     if(s){
@@ -518,7 +533,7 @@ function buildForm(ok){
   const rs=$('#fReg');rs.value=fReg;rs.onchange=e=>{fReg=e.target.value;ls.set('reg',fReg);const t=TSL.find(x=>x.id===curTs);if(!t||tsReg(t)!==fReg){curTs='';ls.set('ts','')}fStore='';fFiles=[];fMore=false;render()};
   const sel=$('#fTs');sel.value=ok?curTs:'';sel.onchange=e=>{curTs=e.target.value;ls.set('ts',curTs);fStore='';fFiles=[];fMore=false;render()};
   if(!ok)return;
-  $('#fREF').onclick=()=>setCat('REF');$('#fWM').onclick=()=>setCat('WM');
+  for(const b of document.querySelectorAll('[data-fcat]'))b.onclick=()=>{if(b.dataset.fcat!==cat)setCat(b.dataset.fcat)};
   if(!s){
     fDraw=()=>{const q=$('#fQ').value.trim().toLowerCase(),mine=$('#fMine').checked;const tr=Object.fromEntries(TSL.map(t=>[t.id,tsReg(t)]));
       const hit=D.stores.filter(x=>storeReg(x,tr)===fReg&&(!mine||x[6]===curTs)&&(!q||x[1].toLowerCase().includes(q)||x[0].toLowerCase().includes(q)||x[2].toLowerCase().includes(q)))
@@ -547,7 +562,7 @@ function paintForm(ok){
   const sel=$('#fTs');if(sel&&document.activeElement!==sel){sel.innerHTML=tsOptions();sel.value=ok?curTs:''}
   if(!ok)return;
   const on=$('#fOn');if(on){const c=k=>{const a=tot(g(`tl|${curTs}|${k}`)),b=tot(g(`td|${curTs}|${k}`));return a-b};const s=tsStores(curTs);
-    on.textContent=`${whName(TSL.find(t=>t.id===curTs).wh)} · on-hand REF ${fmt(c('REF'))} · WM ${fmt(c('WM'))} · ${cat} stores done ${fmt(s.done)} / ${fmt(s.n)}`}
+    on.textContent=`${whName(TSL.find(t=>t.id===curTs).wh)} · on-hand ${CATS().map(k=>`${k} ${fmt(c(k))}`).join(' · ')} · ${cat} stores done ${fmt(s.done)} / ${fmt(s.n)}`}
   if(fDraw&&$('#fP'))fDraw();
   if($('#fL')){const o=tsOn(curTs);setHints('fL',m=>`on-hand ${fmt(o[m]||0)}`)}
   const lg=$('#fLog');if(lg)lg.innerHTML=P.filter(t=>t.ts===curTs).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,10).map(entHTML).join('')||'<p class="note">No deployments yet.</p>';
@@ -559,7 +574,7 @@ function storeStat(s){const al=s[5][cat]||{},dn=g(`sd|${s[0]}|${cat}`),ms=Object
   return {ms:ms.length,got,dep:tot(dn),st:!any?'none':got>=ms.length&&ms.length?'done':'part'}}
 function vStores(){
   if(stBuilt!==cat){stBuilt=cat;
-    $('#v-stores').innerHTML=`<h2>Stores — ${cat} label coverage</h2><p class="note">A store is complete when every model in its ${cat} ${SVN()} has a deployed label.${D.survey?` Store targets come from the DOE survey (as of ${esc(D.survey.asOf)}); stores with a pending survey are not counted yet.`:''}</p>
+    $('#v-stores').innerHTML=`<h2>Stores — ${cat} label coverage</h2><p class="note">A store is complete when every model in its ${cat} ${SVN()} has a deployed label.${D.survey?` Store targets come from the DOE survey (as of ${esc(svAsOf())}); stores with a pending survey are not counted yet.`:''}</p>
     <div class="row"><div style="flex:2 1 220px"><label for="sQ">Search</label><input id="sQ" value="${esc(stQ)}" placeholder="Store, code or dealer"></div>
     <div style="flex:1 1 160px"><label for="sW">Warehouse</label><select id="sW"><option value="">All</option>${D.wh.map(w=>`<option value="${esc(w.id)}">${esc(w.area)}</option>`).join('')}<option value="-">No area</option></select></div>
     <div style="flex:1 1 180px"><label for="sTs">TS</label><select id="sTs"><option value="">All TS</option>${BASE_TS.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>
@@ -573,7 +588,7 @@ function vStores(){
 }
 function paintStores(){
   const q=stQ.trim().toLowerCase();
-  const pend=D.stores.filter(s=>s[8]==='P');
+  const pend=D.stores.filter(s=>svSt(s[8])==='P');
   const all=stS==='pend'?pend.map(s=>[s,{...storeStat(s),st:'pend'}]):D.stores.filter(s=>s[5][cat]).map(s=>[s,storeStat(s)]);
   const k={none:0,part:0,done:0};for(const s of D.stores)if(s[5][cat])k[storeStat(s).st]++;
   $('#sK').innerHTML=[[k.none+k.part+k.done,'Stores with '+SVN()],[k.done,'Complete'],[k.part,'Partial'],[k.none,'Not yet'],...(D.survey?[[pend.length,'Survey pending']]:[])].map(([v,l])=>`<div><b>${fmt(v)}</b><span>${l}</span></div>`).join('');
@@ -587,7 +602,7 @@ function storeDlg(code){
   const s=storeOf(code),al=(s.alloc||{})[cat]||{},dn=g(`sd|${code}|${cat}`),hist=P.filter(t=>t.store===code&&t.cat===cat);
   const ms=[...new Set([...Object.keys(al),...Object.keys((s.alloc0||{})[cat]||{}),...Object.keys(dn)])];
   openDlg(s.name,`<p class="note">${esc(s.code)} · ${esc(s.dealer)} · ${esc(s.wh?whName(s.wh):grp(s.group))} · TS ${s.ts?esc(tsName(s.ts)):'none'}</p>
-  <table><thead><tr><th>${cat} model</th><th class="n">${D.survey?'Survey':'Allocated'}</th>${D.survey?'<th class="n">Allocation</th>':''}<th class="n">Deployed</th></tr></thead><tbody>${ms.map(m=>`<tr><td><code>${esc(m)}</code></td><td class="n">${fmt(al[m])}</td>${D.survey?`<td class="n">${fmt(((s.alloc0||{})[cat]||{})[m])}</td>`:''}<td class="n ${(dn[m]||0)>=(al[m]||0)?'pos':'neg'}">${fmt(dn[m])}</td></tr>`).join('')||`<tr><td colspan="4">${D.survey?(s.sv==='P'?'Survey pending.':s.sv==='N'?'Survey: not carried.':'No survey models.'):'No allocation.'}</td></tr>`}</tbody></table>
+  <table><thead><tr><th>${cat} model</th><th class="n">${D.survey?'Survey':'Allocated'}</th>${D.survey?'<th class="n">Allocation</th>':''}<th class="n">Deployed</th></tr></thead><tbody>${ms.map(m=>`<tr><td><code>${esc(m)}</code></td><td class="n">${fmt(al[m])}</td>${D.survey?`<td class="n">${fmt(((s.alloc0||{})[cat]||{})[m])}</td>`:''}<td class="n ${(dn[m]||0)>=(al[m]||0)?'pos':'neg'}">${fmt(dn[m])}</td></tr>`).join('')||`<tr><td colspan="4">${D.survey?(svSt(s.sv)==='P'?'Survey pending.':svSt(s.sv)==='N'?'Survey: not carried.':'No survey models.'):'No allocation.'}</td></tr>`}</tbody></table>
   <h3 style="margin-top:18px">Deployment history and photos</h3><div class="log">${hist.map(entHTML).join('')||'<p class="note">Nothing deployed yet.</p>'}</div>`);
 }
 
@@ -638,8 +653,8 @@ function paintLogs(){const f=logRows();$('#lL').innerHTML=f.slice(0,lgN).map(ent
 const VIEWS={overview:vOverview,achievement:vAch,warehouse:vWarehouse,ts:vTs,stores:vStores,logs:vLogs,form:vForm};
 function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'overview';document.body.classList.toggle('fm',view==='form');for(const k in VIEWS)$('#v-'+k).classList.toggle('hide',k!==view);for(const a of document.querySelectorAll('#nav a')){if(a.getAttribute('href')==='#'+view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}render()}
 function render(){if(!D)return;paintPipe();VIEWS[view]()}
-function setCat(c){cat=c;ls.set('cat',c);$('#cREF').setAttribute('aria-pressed',c==='REF');$('#cWM').setAttribute('aria-pressed',c==='WM');pickStore='';render()}
-$('#cREF').onclick=()=>setCat('REF');$('#cWM').onclick=()=>setCat('WM');
+function setCat(c){cat=c;ls.set('cat',c);for(const b of document.querySelectorAll('#cats [data-cat]')){b.setAttribute('aria-pressed',b.dataset.cat===c);b.classList.toggle('hide',!D||!D.models[b.dataset.cat])}pickStore='';render()}
+$('#cats').onclick=e=>{const b=e.target.closest('[data-cat]');if(b&&D)setCat(b.dataset.cat)};
 window.addEventListener('hashchange',route);
 
 let rt=0;function changed(){calc();clearTimeout(rt);rt=setTimeout(render,60)}
@@ -671,7 +686,7 @@ async function poll(){
 // after our own write: if nobody else wrote in between, the local copy is already current
 function afterWrite(j){if(j&&j.ver!=null&&j.ver===lastVer+1){lastVer=j.ver;keepCache()}else load()}
 
-fetch('data.json').then(r=>r.json()).then(j=>{D=j;
+fetch('data.json',{cache:'no-cache'}).then(r=>r.json()).then(j=>{D=j;
   const dec=x=>{const a={};for(const c in x||{}){if(typeof x[c]!=='string'){a[c]=x[c];continue}const o={};for(const p of x[c].split(',')){if(!p)continue;const [i,q]=p.split('*');o[D.models[c][+i]]=q?+q:1}a[c]=o}return a};
   for(const s of D.stores){if(D.v===2)s[2]=D.dealers[s[2]];s[5]=dec(s[5]);s[7]=dec(s[7]);
     // the store target: the DOE survey when there is one (s[9] keeps the original allocation)
@@ -680,7 +695,7 @@ fetch('data.json').then(r=>r.json()).then(j=>{D=j;
   for(const s of D.stores)ST[s[0]]={code:s[0],name:s[1],dealer:s[2],group:s[3],wh:s[4],alloc:s[5],alloc0:s[9],sv:s[8]||'',ts:s[6]||''};
   for(const s of D.stores){(SWH[s[4]]||(SWH[s[4]]=[])).push(s);if(s[6])(STS[s[6]]||(STS[s[6]]=[])).push(s)}
   BASE_TS=(D.ts||[]).map(t=>({id:t[0],name:t[1],area:t[2],wh:t[3],file:true}));TSL=[...BASE_TS];
-  setCat(cat);route();
+  if(!D.models[cat])cat='REF';setCat(cat);route();
   if(!API){status('Not connected yet: put the Google Apps Script web app URL in config.js (see SETUP).');return}
   if(!useCache())status('Loading records from the Google Sheet…');load();
   if(PW){document.body.classList.add('admin');$('#adm').textContent='Log out admin';
