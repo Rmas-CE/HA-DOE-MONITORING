@@ -90,6 +90,7 @@ dialog .db{padding:16px 18px;max-height:72vh;overflow:auto}
 dialog img.big{max-width:100%;border-radius:8px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:10px;font-size:14px;z-index:20;max-width:90vw}
 .hide{display:none!important}
+.co{border-top:1px solid var(--line)}.co:last-child{border-bottom:1px solid var(--line)}.co summary{cursor:pointer;padding:12px 0;min-height:44px}.co summary small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.co[open]{padding-bottom:16px}
 .feed{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
 .card{background:var(--card);border-radius:10px;overflow:hidden}.card img,.card .nop{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--line);cursor:zoom-in}
 .card .nop{display:grid;place-items:center;color:var(--mut);font-size:13px;cursor:default}.cb{padding:8px 10px;font-size:13px;line-height:1.35}.cb b,.cb small{display:block}.cb small{color:var(--mut)}
@@ -125,11 +126,12 @@ body.fm header,body.fm nav{display:none}body.fm main{padding-top:0}
   </div>
 </header>
 <nav><div class="wrap" id="nav">
-  <a href="#overview">Overview</a><a href="#warehouse">Warehouse</a><a href="#ts">Trade supervisor</a><a href="#stores">Stores</a><a href="#logs">Logs</a><a href="#form">TS form</a><button class="lnk" id="adm" style="flex:none;margin-inline-start:auto;padding:0 12px">Admin login</button>
+  <a href="#overview">Overview</a><a href="#achievement">Achievement</a><a href="#warehouse">Warehouse</a><a href="#ts">Trade supervisor</a><a href="#stores">Stores</a><a href="#logs">Logs</a><a href="#form">TS form</a><button class="lnk" id="adm" style="flex:none;margin-inline-start:auto;padding:0 12px">Admin login</button>
 </div></nav>
 <main><div class="wrap">
   <p class="warn hide" id="status"></p>
   <section id="v-overview"></section>
+  <section id="v-achievement" class="hide"></section>
   <section id="v-warehouse" class="hide"></section>
   <section id="v-ts" class="hide"></section>
   <section id="v-stores" class="hide"></section>
@@ -212,13 +214,13 @@ const SWH={},STS={};
 /* ---------- header pipeline ---------- */
 function paintPipe(){
   let e=0,r=0,l=0,d=0;for(const w of D.wh){const t=whTotals(w.id);e+=t.exp;r+=t.rcv;l+=t.rel;d+=t.dep}
-  let nd=0;for(const s of D.stores)nd+=tot(s[5][cat]);
+  const cv=covOf(D.stores),nd=cv.need;
   const st=D.stores.filter(s=>s[5][cat]).length,sd=D.stores.filter(s=>s[5][cat]&&tot(g(`sd|${s[0]}|${cat}`))>0).length;
   const cell=(v,lab,p,sm)=>`<div><b>${fmt(v)}</b><span>${lab}</span><i><em style="width:${Math.min(100,p)}%"></em></i><small>${sm}</small></div>`;
   $('#pipe').innerHTML=cell(e,'Expected labels',100,`${D.models[cat].length} ${cat} models · 9 warehouses`)+
     cell(r,'Received at warehouse',pct(r,e),`${pct(r,e)}% of expected · ${fmt(Math.max(0,e-r))} still due`)+
     cell(l,'Released to TS',pct(l,e),`WH on-hand ${fmt(r-l)}`)+
-    cell(d,'Deployed to stores',pct(d,nd),`${fmt(pct(d,nd))}% of ${SVN()} need ${fmt(nd)} · TS on-hand ${fmt(l-d)} · ${fmt(sd)} of ${fmt(st)} stores`);
+    cell(d,'Deployed to stores',rate(cv.got,nd),`${rateTxt(cv.got,nd)} of ${SVN()} need ${fmt(nd)} · TS on-hand ${fmt(l-d)} · ${fmt(sd)} of ${fmt(st)} stores`);
 }
 
 /* ---------- overview ---------- */
@@ -230,7 +232,7 @@ function vOverview(){
   <td class="n">${fmt(t.done)} / ${fmt(t.stores)}<div class="bar"><em style="width:${pct(t.done,t.stores)}%"></em></div></td></tr>`}).join('');
   const wi=Object.fromEntries(D.wh.map((w,i)=>[w.id,i]));
   const tsRows=TSL.map(ts=>{const rel=tot(g(`tl|${ts.id}|${cat}`)),dep=tot(g(`td|${ts.id}|${cat}`)),need=tot(tsNeed(ts.id));return {ts,rel,dep,need,give:toGive(ts.id),on:rel-dep,st:tsStores(ts.id)}}).filter(x=>x.rel||x.dep||x.st.n).sort((a,b)=>(wi[a.ts.wh]??99)-(wi[b.ts.wh]??99)||b.on-a.on||a.ts.name.localeCompare(b.ts.name));
-  $('#v-overview').innerHTML=`<h2>${cat} labels by warehouse</h2><p class="note">Expected = DOE label allocation per area warehouse. WH on-hand = received − released. With TS = released − deployed.</p>
+  $('#v-overview').innerHTML=`${achHTML()}<h2>${cat} labels by warehouse</h2><p class="note">Expected = DOE label allocation per area warehouse. WH on-hand = received − released. With TS = released − deployed.</p>
   <div class="scroll"><table><thead><tr><th>Warehouse</th><th class="n">Expected</th><th class="n">Received</th><th class="n">Short</th><th class="n">WH on-hand</th><th class="n">With TS</th><th class="n">Deployed</th><th class="n">Stores done</th></tr></thead><tbody>${rows}</tbody></table></div>
   ${overHTML()}
   <h2 style="margin-top:32px">Latest ${cat} deployments</h2>
@@ -249,6 +251,77 @@ function overHTML(){
   <div class="scroll"><table class="stack" id="ovT"><thead><tr><th>Date</th><th>Store</th><th>TS</th><th>Models over on-hand</th><th class="n">Deployed</th><th class="n">Over</th></tr></thead><tbody>${l.map(t=>`<tr data-sc="${esc(t.store)}" style="cursor:pointer"><td>${esc(t.date||'')}</td><td><b>${esc(t.storeName||t.store)}</b><br><small style="color:var(--mut)">${esc(t.store)}</small></td><td>${esc(tsName(t.ts))}<br><small style="color:var(--mut)">${esc(whName(t.wh))}</small></td><td>${Object.entries(OVER[t.id]).map(([m,q])=>`<code>${esc(m)}</code> +${fmt(q)}`).join('<br>')}</td><td class="n">${fmt(tot(t.lines))}</td><td class="n neg">+${fmt(tot(OVER[t.id]))}</td></tr>`).join('')}</tbody></table></div>`:`<p class="note pos">None — every ${cat} deployment was within the TS on-hand.</p>`}`;
 }
 document.addEventListener('click',e=>{const r=e.target.closest('#ovT [data-sc]');if(r)storeDlg(r.dataset.sc)});
+
+/* ---------- achievement & call-out ---------- */
+// coverage of one store: labels deployed, counted only up to what the store needs per model
+function storeCov(s){const al=s[5][cat]||{},dn=g(`sd|${s[0]}|${cat}`),miss={};let need=0,got=0;
+  for(const m in al){const q=Math.min(al[m],dn[m]||0);need+=al[m];got+=q;if(al[m]>q)miss[m]=al[m]-q}
+  return {need,got,miss,any:tot(dn)>0}}
+function covOf(list){let need=0,got=0,n=0,full=0;for(const s of list){const c=storeCov(s);if(!c.need)continue;n++;need+=c.need;got+=c.got;if(c.got>=c.need)full++}return {need,got,n,full}}
+// rounded down, so 100% always means really complete
+const rate=(a,b)=>!b?0:a>=b?100:Math.floor(a/b*100);
+const rateTxt=(a,b)=>a>0&&rate(a,b)===0?'&lt;1%':rate(a,b)+'%';
+const dayOf=t=>/^\d{4}-\d{2}-\d{2}/.test(t.date||'')?t.date.slice(0,10):(t.at||'').slice(0,10);
+const daysAgo=d=>d?Math.max(0,Math.round((Date.parse(today())-Date.parse(d))/864e5)):0;
+function badge(x){
+  if(!x.got&&!x.rel)return ['none','Waiting for labels'];
+  const r=rate(x.got,x.need);
+  return r>=100?['dep','★ 100% Champion']:r>=75?['dep','Gold · 75%+']:r>=50?['rcv','Silver · 50%+']:r>=25?['rel','Bronze · 25%+']:x.got?['rel','Started']:['none','No deployment yet'];
+}
+// stores of a TS that still miss a model the TS has on hand right now
+function callOut(ts){
+  const on=tsOn(ts.id),av={};for(const m in on)if(on[m]>0)av[m]=on[m];
+  if(!tot(av))return null;
+  const stores=[],want={};
+  for(const s of STS[ts.id]||[]){const c=storeCov(s),can={};for(const m in c.miss)if(av[m]){can[m]=Math.min(c.miss[m],av[m]);want[m]=(want[m]||0)+c.miss[m]}
+    if(tot(can))stores.push({s,can,n:tot(can),any:c.any})}
+  if(!stores.length)return null;
+  // how long the oldest of these labels has been with the TS (first in, first out)
+  let since='',ready=0;const rel=L.filter(t=>t.ts===ts.id&&t.cat===cat).sort((a,b)=>dayOf(b).localeCompare(dayOf(a)));
+  for(const m in want){ready+=Math.min(want[m],av[m]);let left=av[m];for(const t of rel){const q=+(t.lines||{})[m]||0;if(!q)continue;const d=dayOf(t);if(d&&(!since||d<since))since=d;left-=q;if(left<=0)break}}
+  stores.sort((a,b)=>a.any-b.any||b.n-a.n||a.s[1].localeCompare(b.s[1]));
+  return {ts,stores,ready,want:tot(want),have:Object.fromEntries(Object.keys(want).map(m=>[m,av[m]])),since,days:daysAgo(since),none:stores.filter(x=>!x.any).length};
+}
+const callOuts=()=>TSL.map(callOut).filter(Boolean).sort((a,b)=>b.days-a.days||b.ready-a.ready||a.ts.name.localeCompare(b.ts.name));
+const linesTxt=o=>Object.entries(o).map(([m,q])=>`${m} x${q}`).join(', ');
+function callMsg(c){return `DOE LABEL CALL-OUT (${cat}) - ${c.ts.name}\nAs of ${today()}: ${c.ready} label${c.ready===1?'':'s'} on hand ready to deploy, ${c.stores.length} store${c.stores.length===1?'':'s'} not yet compliant${c.since?`. With you since ${c.since}`:''}.\nOn hand: ${linesTxt(c.have)}\n${c.want>c.ready?`Your labels cover ${c.ready} of the ${c.want} these stores need. Install what you have first.\n`:''}\n`+
+  c.stores.map((x,i)=>`${i+1}. ${x.s[1]} - ${linesTxt(x.can)}${x.any?' (partial)':''}`).join('\n')+`\n\nPlease install the labels and submit the photo here: ${FORM_URL}`}
+async function copyTxt(t,msg){try{await navigator.clipboard.writeText(t);toast(msg)}catch{openDlg('Copy this message',`<textarea readonly style="min-height:50vh">${esc(t)}</textarea>`)}}
+
+let acR=ls.get('acr','');const acOpen=new Set();
+function achHTML(){ // short version on the Overview
+  const all=covOf(D.stores),co=callOuts(),n=co.reduce((a,c)=>a+c.stores.length,0);
+  return `<h2>${cat} deployment achievement</h2><div class="kpis"><div><b>${rateTxt(all.got,all.need)}</b><span>Deployment rate (${fmt(all.got)} of ${fmt(all.need)} labels)</span></div><div><b>${fmt(all.full)} / ${fmt(all.n)}</b><span>Stores complete</span></div><div><b class="${n?'neg':'pos'}">${fmt(n)}</b><span>Stores to call out (TS has the labels)</span></div></div>
+  <p style="margin:0 0 32px"><a class="btn" href="#achievement" style="text-decoration:none;display:inline-block">See ranking and call-out list</a></p>`;
+}
+function vAch(){
+  const tr=Object.fromEntries(TSL.map(t=>[t.id,tsReg(t)])),regs=regions();if(acR&&!regs.includes(acR))acR='';
+  const byR={};for(const s of D.stores){const r=storeReg(s,tr);(byR[r]||(byR[r]=[])).push(s)}
+  const all=covOf(acR?byR[acR]||[]:D.stores);
+  const coAll=callOuts(),co=coAll.filter(c=>!acR||tsReg(c.ts)===acR),nS=co.reduce((a,c)=>a+c.stores.length,0),nL=co.reduce((a,c)=>a+c.ready,0);
+  const bar=(a,b)=>`<div class="bar"><em style="width:${rate(a,b)}%"></em></div>`;
+  const rk=l=>l.sort((a,b)=>b.got/b.need-a.got/a.need||b.got-a.got||a.name.localeCompare(b.name));
+  const rr=rk(regs.map(r=>({name:r,...covOf(byR[r]||[]),out:coAll.filter(c=>tsReg(c.ts)===r).reduce((a,c)=>a+c.stores.length,0)})).filter(x=>x.need));
+  const tt=rk(TSL.filter(t=>!acR||tsReg(t)===acR).map(t=>({name:t.name,t,...covOf(STS[t.id]||[]),rel:tot(g(`tl|${t.id}|${cat}`))})).filter(x=>x.need));
+  const champs=tt.filter(x=>x.got>=x.need).length;
+  $('#v-achievement').innerHTML=`<div class="row"><div style="flex:0 1 280px"><label for="acReg">Region</label><select id="acReg"><option value="">All regions</option>${regs.map(r=>`<option value="${esc(r)}"${r===acR?' selected':''}>${esc(r)}</option>`).join('')}</select></div></div>
+  <h2>${cat} deployment achievement</h2><p class="note">Deployment rate = labels deployed ÷ labels the stores need in the ${SVN()}. Extra labels above a store's need do not raise the rate.</p>
+  <div class="kpis"><div><b>${rateTxt(all.got,all.need)}</b><span>Deployment rate (${fmt(all.got)} of ${fmt(all.need)})</span></div><div><b>${fmt(all.full)} / ${fmt(all.n)}</b><span>Stores complete</span></div><div><b>${fmt(champs)} / ${fmt(tt.length)}</b><span>TS at 100%</span></div><div><b class="${nS?'neg':'pos'}">${fmt(nS)}</b><span>Stores to call out</span></div></div>
+  <h2 style="margin-top:32px">Call-out: TS has the labels, store not yet compliant</h2>
+  <p class="note">These stores still miss a model that their TS has on hand now. Stores whose TS has no matching label are not listed. Longest waiting first.</p>
+  ${co.length?`<p style="margin:0 0 12px"><b>${fmt(nS)}</b> stores under <b>${fmt(co.length)}</b> TS · <b>${fmt(nL)}</b> labels ready to deploy <button class="btn alt" id="acAll" style="margin-inline-start:8px">Copy all call-outs</button></p>
+  <div id="acL">${co.map(c=>`<details class="co" data-ts="${esc(c.ts.id)}"${acOpen.has(c.ts.id)?' open':''}><summary><b>${esc(c.ts.name)}</b> <span class="chip none">${fmt(c.stores.length)} store${c.stores.length===1?'':'s'}</span> <span class="chip ${c.days>=7?'none':'rel'}">${c.days?`${fmt(c.days)} day${c.days===1?'':'s'} on hand`:'Received today'}</span><small>${esc(tsReg(c.ts))} · ${c.want>c.ready?`labels on hand cover ${fmt(c.ready)} of ${fmt(c.want)} needed`:`${fmt(c.ready)} label${c.ready===1?'':'s'} ready`} · ${fmt(c.none)} with no deployment yet</small></summary>
+    <button class="btn alt" data-cp="${esc(c.ts.id)}">Copy message for this TS</button>
+    <table class="stack"><thead><tr><th>Store</th><th>Labels to install now</th><th>Status</th></tr></thead><tbody>${c.stores.map(x=>`<tr data-sc="${esc(x.s[0])}" style="cursor:pointer"><td><b>${esc(x.s[1])}</b></td><td>${Object.entries(x.can).map(([m,q])=>`<code>${esc(m)}</code> ×${fmt(q)}`).join('<br>')}</td><td>${x.any?'<span class="chip rel">Partial</span>':'<span class="chip none">Not yet</span>'}</td></tr>`).join('')}</tbody></table></details>`).join('')}</div>`:`<p class="note pos">No store to call out${tt.some(x=>x.rel)?'. Every label on hand that a store needs is already deployed.':' yet. No labels have been released to TS.'}</p>`}
+  <h2 style="margin-top:32px">Rate by region</h2>
+  <table class="stack"><thead><tr><th>Region</th><th class="n">Need</th><th class="n">Deployed</th><th class="n">Rate</th><th class="n">Stores complete</th><th class="n">To call out</th></tr></thead><tbody>${rr.map(x=>`<tr${x.name===acR?' class="hot"':''}><td><b>${esc(x.name)}</b></td><td class="n">${fmt(x.need)}</td><td class="n">${fmt(x.got)}</td><td class="n"><b>${rateTxt(x.got,x.need)}</b>${bar(x.got,x.need)}</td><td class="n">${fmt(x.full)} / ${fmt(x.n)}</td><td class="n ${x.out?'neg':''}">${fmt(x.out)}</td></tr>`).join('')}</tbody></table>
+  <h2 style="margin-top:32px">TS ranking${acR?' — '+esc(acR):''}</h2>
+  <table class="stack"><thead><tr><th>Rank</th><th>TS</th><th class="n">Need</th><th class="n">Received</th><th class="n">Deployed</th><th class="n">Rate</th><th class="n">Stores complete</th><th>Achievement</th></tr></thead><tbody>${tt.map((x,i)=>{const [k,l]=badge(x);return `<tr><td>${x.got?i+1:'–'}</td><td><b>${esc(x.name)}</b><br><small style="color:var(--mut)">${esc(tsReg(x.t))}</small></td><td class="n">${fmt(x.need)}</td><td class="n">${fmt(x.rel)}</td><td class="n">${fmt(x.got)}</td><td class="n"><b>${rateTxt(x.got,x.need)}</b>${bar(x.got,x.need)}</td><td class="n">${fmt(x.full)} / ${fmt(x.n)}</td><td><span class="chip ${k}">${l}</span></td></tr>`}).join('')}</tbody></table>`;
+  $('#acReg').onchange=e=>{acR=e.target.value;ls.set('acr',acR);render()};
+  if(co.length){$('#acAll').onclick=()=>copyTxt(co.map(callMsg).join('\n\n--------------------\n\n'),`Copied call-outs for ${co.length} TS`);
+    for(const d of document.querySelectorAll('#acL details'))d.ontoggle=()=>d.open?acOpen.add(d.dataset.ts):acOpen.delete(d.dataset.ts);
+    $('#acL').onclick=e=>{const b=e.target.closest('[data-cp]');if(b){const c=co.find(x=>x.ts.id===b.dataset.cp);return copyTxt(callMsg(c),'Message copied. Paste it to '+c.ts.name)}const r=e.target.closest('[data-sc]');if(r)storeDlg(r.dataset.sc)}}
+}
 
 /* ---------- line inputs ---------- */
 function linesHTML(id,models,hl={}){
@@ -562,7 +635,7 @@ function paintLogs(){const f=logRows();$('#lL').innerHTML=f.slice(0,lgN).map(ent
   $('#lMore').innerHTML=f.length>lgN?`<button class="btn alt" id="lMoreB" style="margin-top:12px">Show more (${fmt(f.length-lgN)} left)</button>`:'';if(f.length>lgN)$('#lMoreB').onclick=()=>{lgN+=200;paintLogs()}}
 
 /* ---------- routing & render ---------- */
-const VIEWS={overview:vOverview,warehouse:vWarehouse,ts:vTs,stores:vStores,logs:vLogs,form:vForm};
+const VIEWS={overview:vOverview,achievement:vAch,warehouse:vWarehouse,ts:vTs,stores:vStores,logs:vLogs,form:vForm};
 function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'overview';document.body.classList.toggle('fm',view==='form');for(const k in VIEWS)$('#v-'+k).classList.toggle('hide',k!==view);for(const a of document.querySelectorAll('#nav a')){if(a.getAttribute('href')==='#'+view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}render()}
 function render(){if(!D)return;paintPipe();VIEWS[view]()}
 function setCat(c){cat=c;ls.set('cat',c);$('#cREF').setAttribute('aria-pressed',c==='REF');$('#cWM').setAttribute('aria-pressed',c==='WM');pickStore='';render()}
